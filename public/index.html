@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>专享云笔记</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 720px; margin: 30px auto; padding: 0 16px; background: #f3f4f6; color: #1f2937; }
+        .card { background: #fff; padding: 20px; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 18px; }
+        textarea { width: 100%; height: 130px; border: 1px solid #d1d5db; border-radius: 8px; padding: 12px; box-sizing: border-box; font-size: 15px; resize: vertical; outline: none; }
+        textarea:focus { border-color: #2563eb; }
+        input { padding: 10px 14px; border: 1px solid #d1d5db; border-radius: 8px; margin-right: 8px; font-size: 14px; }
+        button { background: #2563eb; color: #fff; border: none; padding: 10px 18px; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: 500; }
+        button:hover { background: #1d4ed8; }
+        .del-btn { background: #fee2e2; color: #dc2626; float: right; padding: 4px 10px; font-size: 12px; }
+        .del-btn:hover { background: #fecaca; }
+        .note-item { white-space: pre-wrap; word-break: break-all; line-height: 1.6; border-bottom: 1px solid #f3f4f6; padding: 16px 0; }
+        .note-item:last-child { border-bottom: none; }
+        .note-time { font-size: 12px; color: #9ca3af; margin-top: 8px; }
+    </style>
+</head>
+<body>
+    <h2>☁️ 专享云笔记</h2>
+    <div class="card" id="authBox">
+        <input type="password" id="pwdInput" placeholder="输入访问密码">
+        <button onclick="savePassword()">解锁</button>
+    </div>
+    <div class="card" id="editorBox" style="display:none;">
+        <textarea id="noteInput" placeholder="记录此刻的想法..."></textarea>
+        <div style="margin-top: 12px; text-align: right;">
+            <button onclick="addNote()">保存笔记</button>
+        </div>
+    </div>
+    <div class="card" id="listBox" style="display:none;">
+        <div id="notesList">加载中...</div>
+    </div>
+
+    <script>
+        let pwd = localStorage.getItem('note_pwd') || '';
+        if (pwd) initApp();
+
+        function savePassword() {
+            pwd = document.getElementById('pwdInput').value;
+            localStorage.setItem('note_pwd', pwd);
+            initApp();
+        }
+
+        async function initApp() {
+            const res = await fetch('/api/notes', { headers: { 'Authorization': pwd } });
+            if (res.status === 401) {
+                alert('密码错误，请重试');
+                localStorage.removeItem('note_pwd');
+                return;
+            }
+            document.getElementById('authBox').style.display = 'none';
+            document.getElementById('editorBox').style.display = 'block';
+            document.getElementById('listBox').style.display = 'block';
+            renderNotes(await res.json());
+        }
+
+        function renderNotes(notes) {
+            const list = document.getElementById('notesList');
+            if (!notes.length) {
+                list.innerHTML = '<p style="color:#9ca3af;text-align:center;">暂无笔记，写一条吧！</p>';
+                return;
+            }
+            list.innerHTML = notes.map(n => `
+                <div class="note-item">
+                    <button class="del-btn" onclick="deleteNote(${n.id})">删除</button>
+                    <div>${escapeHtml(n.content)}</div>
+                    <div class="note-time">${n.updated_at}</div>
+                </div>
+            `).join('');
+        }
+
+        async function addNote() {
+            const content = document.getElementById('noteInput').value;
+            if (!content.trim()) return;
+            await fetch('/api/notes', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': pwd },
+                body: JSON.stringify({ content })
+            });
+            document.getElementById('noteInput').value = '';
+            initApp();
+        }
+
+        async function deleteNote(id) {
+            if (!confirm('确定删除这条笔记吗？')) return;
+            await fetch(`/api/notes/${id}`, { method: 'DELETE', headers: { 'Authorization': pwd } });
+            initApp();
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+    </script>
+</body>
+</html>
