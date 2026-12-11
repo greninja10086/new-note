@@ -1,0 +1,35 @@
+name: Deploy Cloud Note
+
+on:
+  push:
+    branches: [ main ]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Deploy to VPS
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: root
+          key: ${{ secrets.VPS_SSH_KEY }}
+          source: "package.json,server.js,public/*"
+          target: "/opt/cloud-note"
+
+      - name: Install dependencies and restart PM2
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: root
+          key: ${{ secrets.VPS_SSH_KEY }}
+          envs: NOTE_PASSWORD
+          script: |
+            cd /opt/cloud-note
+            npm install --omit=dev
+            NOTE_PASSWORD="${{ secrets.NOTE_PASSWORD }}" npx pm2 delete cloud-note || true
+            NOTE_PASSWORD="${{ secrets.NOTE_PASSWORD }}" npx pm2 start server.js --name "cloud-note" --update-env
+            npx pm2 save
