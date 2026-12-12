@@ -1,17 +1,37 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+const multer = require('multer');
 
 const app = express();
 const DATA_FILE = fs.existsSync('/opt/cloud-note')
   ? '/opt/cloud-note/notes.json'
   : path.join(__dirname, 'notes.json');
+const UPLOAD_DIR = path.join(path.dirname(DATA_FILE), 'uploads');
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 // 从环境变量读取密码，防止在公开仓库泄露
 const MY_SECRET_PASSWORD = process.env.NOTE_PASSWORD || "123456";
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
+app.use('/uploads', express.static(UPLOAD_DIR));
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => cb(null, UPLOAD_DIR),
+    filename: (req, file, cb) => {
+      const ext = path.extname(file.originalname || '').toLowerCase() || '.png';
+      cb(null, `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`);
+    }
+  }),
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    if (file.mimetype && file.mimetype.startsWith('image/')) cb(null, true);
+    else cb(new Error('只能上传图片文件'));
+  }
+});
 
 function readData() {
   const defaultNotebook = { id: 'default', name: '默认笔记本' };
@@ -56,15 +76,30 @@ app.get('/api/notes', checkAuth, (req, res) => {
   res.json(data.notes);
 });
 
+app.post('/api/upload', checkAuth, (req, res) => {
+  upload.single('image')(req, res, err => {
+    if (err) return res.status(400).json({ error: err.message || '图片上传失败' });
+    if (!req.file) return res.status(400).json({ error: '请选择图片' });
+    res.json({ url: `/uploads/${req.file.filename}` });
+  });
+});
+
 app.post('/api/notes', checkAuth, (req, res) => {
-  const { content, notebookId } = req.body;
-  if (!content || !content.trim()) return res.status(400).json({ error: '内容不能为空' });
+  const { content, notebookId, images } = req.body;
+  const cleanContent = (content || '').trim();
+  const cleanImages = Array.isArray(images)
+    ? images.filter(u => typeof u === 'string' && u.startsWith('/uploads/'))
+    : [];
+  if (!cleanContent && !cleanImages.length) {
+    return res.status(400).json({ error: '内容和图片不能同时为空' });
+  }
   const data = readData();
   const validNotebook = data.notebooks.some(nb => nb.id === notebookId);
   const newNote = {
     id: Date.now(),
     notebookId: validNotebook ? notebookId : 'default',
-    content: content.trim(),
+    content: cleanContent,
+    images: cleanImages,
     updated_at: new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })
   };
   data.notes.unshift(newNote);
@@ -74,16 +109,21 @@ app.post('/api/notes', checkAuth, (req, res) => {
 
 app.put('/api/notes/:id', checkAuth, (req, res) => {
   const id = Number(req.params.id);
-  const { content, notebookId } = req.body;
-  if (!content || !content.trim()) {
-    return res.status(400).json({ error: '内容不能为空' });
+  const { content, notebookId, images } = req.body;
+  const cleanContent = (content || '').trim();
+  const cleanImages = Array.isArray(images)
+    ? images.filter(u => typeof u === 'string' && u.startsWith('/uploads/'))
+    : [];
+  if (!cleanContent && !cleanImages.length) {
+    return res.status(400).json({ error: '内容和图片不能同时为空' });
   }
   const data = readData();
   const note = data.notes.find(n => n.id === id);
   if (!note) {
     return res.status(404).json({ error: '笔记不存在' });
   }
-  note.content = content.trim();
+  note.content = cleanContent;
+  note.images = cleanImages;
   if (notebookId && data.notebooks.some(nb => nb.id === notebookId)) {
     note.notebookId = notebookId;
   }

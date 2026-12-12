@@ -5,7 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>专享云笔记</title>
         <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 960px; margin: 30px auto; padding: 0 16px; background: #f3f4f6; color: #1f2937; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 960px; margin: 30px auto; padding: 0 16px; background: #f3f4f6 url('/bg.jpg') no-repeat center center fixed; background-size: cover; color: #1f2937; min-height: 100vh; }
+        h2 { color: #1f2937; display: inline-block; background: rgba(255, 255, 255, 0.8); padding: 4px 14px; border-radius: 8px; backdrop-filter: blur(8px); margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
         .layout { display: flex; gap: 20px; align-items: flex-start; }
         .sidebar { width: 220px; flex-shrink: 0; }
         .main { flex: 1; min-width: 0; }
@@ -13,7 +14,7 @@
             .layout { flex-direction: column; }
             .sidebar { width: 100%; box-sizing: border-box; }
         }
-        .card { background: #fff; padding: 20px; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 18px; }
+        .card { background: rgba(255, 255, 255, 0.88); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); padding: 20px; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.08); margin-bottom: 18px; border: 1px solid rgba(255, 255, 255, 0.6); }
         .sidebar-title { font-size: 15px; font-weight: 600; margin-bottom: 12px; color: #374151; }
         .nb-item { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; border-radius: 8px; cursor: pointer; font-size: 14px; margin-bottom: 4px; color: #374151; }
         .nb-item:hover { background: #f3f4f6; }
@@ -43,11 +44,22 @@
         .note-item:last-child { border-bottom: none; }
         .note-time { font-size: 12px; color: #9ca3af; margin-top: 8px; }
         .note-tag { display: inline-block; background: #eff6ff; color: #1d4ed8; font-size: 11px; padding: 2px 8px; border-radius: 999px; margin-right: 8px; }
+                .img-btn { background: #f3f4f6; color: #374151; padding: 8px 12px; font-size: 13px; }
+        .img-btn:hover { background: #e5e7eb; }
+        .img-preview-list { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+        .img-preview-item { position: relative; width: 76px; height: 76px; border-radius: 8px; overflow: hidden; border: 1px solid #e5e7eb; }
+        .img-preview-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .img-remove { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; padding: 0; border-radius: 50%; background: rgba(0,0,0,0.6); color: #fff; font-size: 13px; line-height: 20px; text-align: center; }
+        .img-remove:hover { background: rgba(220,38,38,0.9); }
+        .note-images { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+        .note-img { max-width: 160px; max-height: 160px; border-radius: 8px; border: 1px solid #e5e7eb; cursor: zoom-in; object-fit: cover; }
+        .lightbox { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.8); z-index: 999; align-items: center; justify-content: center; padding: 20px; cursor: zoom-out; }
+        .lightbox img { max-width: 95%; max-height: 95%; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.4); }
     </style>
 </head>
 <body>
     <h2>☁️ 专享云笔记</h2>
-    <div class="card" id="authBox">
+        <div class="card" id="authBox">
         <input type="password" id="pwdInput" placeholder="输入访问密码">
         <button onclick="savePassword()">解锁</button>
     </div>
@@ -61,16 +73,21 @@
 
         <main class="main">
             <div class="card" id="editorBox">
-                <textarea id="noteInput" placeholder="记录此刻的想法..."></textarea>
+                <textarea id="noteInput" placeholder="记录此刻的想法...（支持 Ctrl+V 直接粘贴图片）"></textarea>
+                <div id="editorImgList" class="img-preview-list"></div>
                 <div class="editor-footer">
-                    <select id="noteNotebookSelect"></select>
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <select id="noteNotebookSelect"></select>
+                        <input type="file" id="imgInput" accept="image/*" multiple style="display:none;" onchange="handleFileSelect(event)">
+                        <button type="button" class="img-btn" onclick="document.getElementById('imgInput').click()">📷 插入图片</button>
+                    </div>
                     <div>
                         <button id="cancelEditBtn" class="cancel-btn" style="display:none;" onclick="cancelEdit()">取消编辑</button>
                         <button id="saveBtn" onclick="saveNote()">保存笔记</button>
                     </div>
                 </div>
             </div>
-                        <div class="card" id="listBox">
+            <div class="card" id="listBox">
                 <div class="search-box">
                     <input type="search" id="searchInput" placeholder="🔍 搜索笔记内容..." oninput="renderNotes()">
                 </div>
@@ -78,12 +95,14 @@
             </div>
         </main>
     </div>
+    <div id="lightbox" class="lightbox" onclick="closeLightbox()"><img id="lightboxImg"></div>
        <script>
         let pwd = localStorage.getItem('note_pwd') || '';
         let allNotebooks = [];
         let allNotes = [];
         let currentNotebookId = 'all';
         let editingId = null;
+        let editingImages = [];
         if (pwd) initApp();
 
         function savePassword() {
@@ -177,14 +196,18 @@
                 list.innerHTML = `<p style="color:#9ca3af;text-align:center;">${keyword ? '没有找到匹配的笔记' : '这个笔记本里还没有笔记，写一条吧！'}</p>`;
                 return;
             }
-            list.innerHTML = notes.map(n => {
+                       list.innerHTML = notes.map(n => {
                 const nb = allNotebooks.find(b => b.id === n.notebookId);
                 const nbName = nb ? nb.name : '默认笔记本';
+                const imgsHtml = (n.images && n.images.length)
+                    ? `<div class="note-images">${n.images.map(url => `<img class="note-img" src="${url}" onclick="openLightbox('${url}')">`).join('')}</div>`
+                    : '';
                 return `
                     <div class="note-item">
                         <button class="del-btn" onclick="deleteNote(${n.id})">删除</button>
                         <button class="edit-btn" onclick="startEdit(${n.id})">编辑</button>
-                        <div>${escapeHtml(n.content)}</div>
+                        ${n.content ? `<div>${escapeHtml(n.content)}</div>` : ''}
+                        ${imgsHtml}
                         <div class="note-time"><span class="note-tag">${escapeHtml(nbName)}</span>${n.updated_at}</div>
                     </div>
                 `;
@@ -195,45 +218,48 @@
             const note = allNotes.find(n => n.id === id);
             if (!note) return;
             editingId = id;
+            editingImages = [...(note.images || [])];
             document.getElementById('noteInput').value = note.content;
             document.getElementById('noteNotebookSelect').value = note.notebookId || 'default';
             document.getElementById('saveBtn').textContent = '更新笔记';
             document.getElementById('cancelEditBtn').style.display = 'inline-block';
+            renderEditorImages();
             document.getElementById('noteInput').focus();
             window.scrollTo({ top: 0, behavior: 'smooth' });
         }
 
         function cancelEdit() {
             editingId = null;
+            editingImages = [];
             document.getElementById('noteInput').value = '';
             document.getElementById('noteNotebookSelect').value = (currentNotebookId === 'all' ? 'default' : currentNotebookId);
             document.getElementById('saveBtn').textContent = '保存笔记';
             document.getElementById('cancelEditBtn').style.display = 'none';
+            renderEditorImages();
         }
 
         async function saveNote() {
             const content = document.getElementById('noteInput').value;
             const notebookId = document.getElementById('noteNotebookSelect').value;
-            if (!content.trim()) return;
+            if (!content.trim() && !editingImages.length) return;
 
             if (editingId !== null) {
                 await fetch(`/api/notes/${editingId}`, {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json', 'Authorization': pwd },
-                    body: JSON.stringify({ content, notebookId })
+                    body: JSON.stringify({ content, notebookId, images: editingImages })
                 });
             } else {
                 await fetch('/api/notes', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'Authorization': pwd },
-                    body: JSON.stringify({ content, notebookId })
+                    body: JSON.stringify({ content, notebookId, images: editingImages })
                 });
             }
 
             cancelEdit();
             initApp();
         }
-
         async function deleteNote(id) {
             if (!confirm('确定删除这条笔记吗？')) return;
             if (editingId === id) cancelEdit();
@@ -266,6 +292,66 @@
             if (currentNotebookId === id) currentNotebookId = 'all';
             initApp();
         }
+                async function uploadImageFile(file) {
+            const formData = new FormData();
+            formData.append('image', file);
+            const res = await fetch('/api/upload', {
+                method: 'POST',
+                headers: { 'Authorization': pwd },
+                body: formData
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                alert(err.error || '图片上传失败');
+                return;
+            }
+            const data = await res.json();
+            editingImages.push(data.url);
+            renderEditorImages();
+        }
+
+        async function handleFileSelect(event) {
+            for (const file of event.target.files) {
+                await uploadImageFile(file);
+            }
+            event.target.value = '';
+        }
+
+        function renderEditorImages() {
+            const box = document.getElementById('editorImgList');
+            box.innerHTML = editingImages.map((url, idx) => `
+                <div class="img-preview-item">
+                    <img src="${url}">
+                    <button type="button" class="img-remove" onclick="removeEditorImage(${idx})">×</button>
+                </div>
+            `).join('');
+        }
+
+        function removeEditorImage(index) {
+            editingImages.splice(index, 1);
+            renderEditorImages();
+        }
+
+        function openLightbox(url) {
+            document.getElementById('lightboxImg').src = url;
+            document.getElementById('lightbox').style.display = 'flex';
+        }
+
+        function closeLightbox() {
+            document.getElementById('lightbox').style.display = 'none';
+        }
+
+        document.getElementById('noteInput').addEventListener('paste', async (e) => {
+            const items = e.clipboardData && e.clipboardData.items;
+            if (!items) return;
+            for (const item of items) {
+                if (item.type && item.type.startsWith('image/')) {
+                    e.preventDefault();
+                    const file = item.getAsFile();
+                    if (file) await uploadImageFile(file);
+                }
+            }
+        });
 
         function escapeHtml(text) {
             const div = document.createElement('div');
