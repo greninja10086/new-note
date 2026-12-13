@@ -174,6 +174,44 @@ app.delete('/api/notebooks/:id', checkAuth, (req, res) => {
   res.json({ success: true });
 });
 
+const shareTokens = [];
+
+function cleanExpiredTokens() {
+  const now = Date.now();
+  shareTokens.splice(0, shareTokens.length, ...shareTokens.filter(t => t.expiresAt > now));
+}
+
+app.post('/api/share/:id', checkAuth, (req, res) => {
+  const noteId = Number(req.params.id);
+  const data = readData();
+  const note = data.notes.find(n => n.id === noteId);
+  if (!note) {
+    return res.status(404).json({ error: '笔记不存在' });
+  }
+  cleanExpiredTokens();
+  const token = crypto.randomBytes(6).toString('hex');
+  const expiresAt = Date.now() + 2 * 60 * 60 * 1000; // 2 hours
+  shareTokens.push({ token, noteId: note.id, expiresAt });
+  res.json({ token, expiresAt });
+});
+
+app.get('/api/shared/:token', (req, res) => {
+  const { token } = req.params;
+  cleanExpiredTokens();
+  const tokenObj = shareTokens.find(t => t.token === token);
+  if (!tokenObj) {
+    return res.status(404).json({ error: '分享链接无效或已过期' });
+  }
+  const data = readData();
+  const note = data.notes.find(n => n.id === tokenObj.noteId);
+  if (!note) {
+    // note deleted
+    return res.status(404).json({ error: '笔记不存在' });
+  }
+  res.json(note);
+});
+
+
 
 app.listen(3005, '127.0.0.1', () => {
   console.log('云笔记已启动：127.0.0.1:3005');
