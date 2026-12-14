@@ -213,6 +213,11 @@ app.get('/api/shared/:token', (req, res) => {
 
 
 
+app.get('/shared/:token', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'shared.html'));
+});
+
+
 app.listen(3005, '127.0.0.1', () => {
   console.log('云笔记已启动：127.0.0.1:3005');
 });

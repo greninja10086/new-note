@@ -58,10 +58,13 @@
         .note-img { max-width: 160px; max-height: 160px; border-radius: 8px; border: 1px solid #e5e7eb; cursor: zoom-in; object-fit: cover; }
         .lightbox { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.8); z-index: 999; align-items: center; justify-content: center; padding: 20px; cursor: zoom-out; }
         .lightbox img { max-width: 95%; max-height: 95%; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.4); }
+        body.collapsed .main { display:none; }
+        body.collapsed .sidebar { width:100%; }
     </style>
 </head>
 <body>
-    <h2>☁️ 专享云笔记</h2>
+    <h2>☁️ 专享云笔记 <button id=\"toggleMain\" style=\"margin-left:10px;background:#e5e7eb;color:#374151;border:none;padding:4px 10px;border-radius:4px;cursor:pointer;\">隐藏主区</button></h2>
+    <h2>☁️ 专享云笔记 <button id=\"toggleMain\" style=\"margin-left:10px;background:#e5e7eb;color:#374151;border:none;padding:4px 10px;border-radius:4px;cursor:pointer;\">隐藏主区</button></h2>
     <div class="card" id="authBox">
         <input type="password" id="pwdInput" placeholder="输入访问密码">
         <button onclick="savePassword()">解锁</button>
@@ -179,6 +182,12 @@
             renderNotebooks();
             if (editingId === null) {
                 document.getElementById('noteNotebookSelect').value = (id === 'all' ? 'default' : id);
+            }
+            // If main area is collapsed, expand it
+            if (document.body.classList.contains('collapsed')) {
+                document.body.classList.remove('collapsed');
+                const btn = document.getElementById('toggleMain');
+                if (btn) btn.textContent = '隐藏主区';
             }
             renderNotes();
         }
@@ -371,11 +380,26 @@
             alert('分享链接已复制到剪贴板，有效期1小时');
         }
 
+        function toggleMain() {
+            document.body.classList.toggle('collapsed');
+            const btn = document.getElementById('toggleMain');
+            btn.textContent = document.body.classList.contains('collapsed') ? '显示主区' : '隐藏主区';
+        }
+
+        // 初始化按钮状态
+        document.getElementById('toggleMain')?.addEventListener('click', toggleMain);
+        // 移除可能重复的标题
+        const h2s = document.querySelectorAll('h2');
+        if (h2s.length > 1) {
+            h2s[1].remove();
+        };
         function escapeHtml(text) {
             const div = document.createElement('div');
             div.textContent = text;
             return div.innerHTML;
         }
     </script>
+<script>document.addEventListener('DOMContentLoaded', function(){ var btns = document.querySelectorAll('button[id*=\\\"toggleMain\\\"]'); if(btns.length>1){ for(var i=1;i<btns.length;i++){ btns[i].style.display='none'; } } var btn = btns[0]; if(btn){ btn.onclick = function(){ document.body.classList.toggle('collapsed'); btn.textContent = document.body.classList.contains('collapsed')?'显示主区':'隐藏主区'; }; } });</script>
+<script>document.addEventListener('DOMContentLoaded', function(){ var btn = document.querySelector('button[id*=\"toggleMain\"]'); if(btn){ btn.onclick = function(){ document.body.classList.toggle('collapsed'); btn.textContent = document.body.classList.contains('collapsed')?'显示主区':'隐藏主区'; }; } });</script>
 </body>
 </html>
