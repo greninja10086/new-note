@@ -11,12 +11,64 @@ const DATA_FILE = fs.existsSync('/opt/cloud-note')
 const UPLOAD_DIR = path.join(path.dirname(DATA_FILE), 'uploads');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
-// 从环境变量读取密码，防止在公开仓库泄露
-const MY_SECRET_PASSWORD = process.env.NOTE_PASSWORD || "123456";
+// 密码优先读环境变量，未设置时默认用 67231819s
+const MY_SECRET_PASSWORD = process.env.NOTE_PASSWORD || '67231819s';
+
+// 加密密钥：优先读独立环境变量 NOTE_ENCRYPT_KEY，否则由密码派生 AES-256 密钥
+const ENCRYPT_KEY = crypto
+  .createHash('sha256')
+  .update(process.env.NOTE_ENCRYPT_KEY || `cloud-note-enc:${MY_SECRET_PASSWORD}`)
+  .digest();
+
+const ENC_PREFIX = 'enc:v1:';
+
+function encryptText(plainText) {
+  if (!plainText) return '';
+  if (typeof plainText === 'string' && plainText.startsWith(ENC_PREFIX)) {
+    return plainText;
+  }
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', ENCRYPT_KEY, iv);
+  const encrypted = Buffer.concat([cipher.update(String(plainText), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${ENC_PREFIX}${iv.toString('base64')}:${tag.toString('base64')}:${encrypted.toString('base64')}`;
+}
+
+function decryptText(payload) {
+  if (!payload || typeof payload !== 'string') return payload || '';
+  if (!payload.startsWith(ENC_PREFIX)) {
+    // 兼容历史明文笔记
+    return payload;
+  }
+  const parts = payload.slice(ENC_PREFIX.length).split(':');
+  if (parts.length !== 3) return '';
+  try {
+    const iv = Buffer.from(parts[0], 'base64');
+    const tag = Buffer.from(parts[1], 'base64');
+    const encrypted = Buffer.from(parts[2], 'base64');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', ENCRYPT_KEY, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+function checkAuth(req, res, next) {
+  const authHeader = req.headers['authorization'] || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : authHeader;
+  const a = Buffer.from(token);
+  const b = Buffer.from(MY_SECRET_PASSWORD);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(401).json({ error: '密码错误' });
+  }
+  next();
+}
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
-app.use('/uploads', express.static(UPLOAD_DIR));
+// 图片目录也走鉴权，避免直链泄露
+app.use('/uploads', checkAuth, express.static(UPLOAD_DIR));
 
 const upload = multer({
   storage: multer.diskStorage({
@@ -33,38 +85,47 @@ const upload = multer({
   }
 });
 
+function decodeNote(note) {
+  return {
+    ...note,
+    notebookId: note.notebookId || 'default',
+    content: decryptText(note.content)
+  };
+}
+
+function encodeNoteForSave(note) {
+  return {
+    ...note,
+    notebookId: note.notebookId || 'default',
+    content: encryptText(note.content)
+  };
+}
+
 function readData() {
   const defaultNotebook = { id: 'default', name: '默认笔记本' };
   if (!fs.existsSync(DATA_FILE)) {
     return { notebooks: [defaultNotebook], notes: [] };
   }
   const raw = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-  // 兼容旧版：如果文件里还是以前那种纯列表，就自动帮旧笔记归类到“默认笔记本”
   if (Array.isArray(raw)) {
     return {
       notebooks: [defaultNotebook],
-      notes: raw.map(n => ({ ...n, notebookId: n.notebookId || 'default' }))
+      notes: raw.map(n => decodeNote(n))
     };
   }
-  if (!raw.notebooks || !raw.notebooks.length) {
-    raw.notebooks = [defaultNotebook];
-  }
-  raw.notes = (raw.notes || []).map(n => ({
-    ...n,
-    notebookId: n.notebookId || 'default'
-  }));
-  return raw;
+  const notebooks = raw.notebooks && raw.notebooks.length ? raw.notebooks : [defaultNotebook];
+  const notes = (raw.notes || []).map(n => decodeNote(n));
+  return { notebooks, notes };
 }
 
 function saveData(data) {
-  fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), 'utf8');
-}
-
-function checkAuth(req, res, next) {
-  if (req.headers['authorization'] !== MY_SECRET_PASSWORD) {
-    return res.status(401).json({ error: '密码错误' });
-  }
-  next();
+  const payload = {
+    notebooks: data.notebooks,
+    notes: (data.notes || []).map(n => encodeNoteForSave(n))
+  };
+  const tmpFile = `${DATA_FILE}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(payload, null, 2), 'utf8');
+  fs.renameSync(tmpFile, DATA_FILE);
 }
 
 app.get('/api/notes', checkAuth, (req, res) => {
@@ -190,7 +251,7 @@ app.post('/api/share/:id', checkAuth, (req, res) => {
   }
   cleanExpiredTokens();
   const token = crypto.randomBytes(6).toString('hex');
-  const expiresAt = Date.now() + 2 * 60 * 60 * 1000; // 2 hours
+  const expiresAt = Date.now() + 2 * 60 * 60 * 1000;
   shareTokens.push({ token, noteId: note.id, expiresAt });
   res.json({ token, expiresAt });
 });
@@ -205,18 +266,14 @@ app.get('/api/shared/:token', (req, res) => {
   const data = readData();
   const note = data.notes.find(n => n.id === tokenObj.noteId);
   if (!note) {
-    // note deleted
     return res.status(404).json({ error: '笔记不存在' });
   }
   res.json(note);
 });
 
-
-
 app.get('/shared/:token', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'shared.html'));
 });
-
 
 app.listen(3005, '127.0.0.1', () => {
   console.log('云笔记已启动：127.0.0.1:3005');
